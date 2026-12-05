@@ -79,6 +79,8 @@ mould_king:
   max_pads: 2                 # 1-4
   rotation_interval: 25ms     # time each telegram stays on air before the next one
   failsafe_timeout: 500ms
+  advertising_interval: 20ms  # hub telegram air rate; raise (e.g. 50ms) to free radio for pads
+  connect_quiet_time: 2s      # pause hub telegrams while a pad connects (0s = off)
   connect_duration: 5s
   allow_new_pads: true        # initial state of the pairing switch
   emergency_stop_button: ps   # or 'none'
@@ -182,6 +184,12 @@ Mould King hubs ◄──BLE adverts (ADV_IND, 20 ms)── BTstack timer rotate
   such modules respond to MK6 frames.
 - **Motors stutter with many hubs:** lower `rotation_interval` (minimum 20 ms) or use fewer
   telegrams. All MK4 hubs share one telegram, so they're free.
+- **Pad connects, then drops within a second:** check the log for
+  `BT link ... closed: reason 0x..`.
+  - `0x08` / `0x22`: radio contention. Try `advertising_interval: 50ms` together with
+    `rotation_interval: 50ms`, or a longer `connect_quiet_time`.
+  - `0x13`: the pad hung up. Reset it with the pinhole button next to L2 and pair again.
+  - `0x05` / `0x06`: pairing keys. Press *Forget pads*, then pair with Share + PS.
 - **Pad won't pair:** turn on *Allow new pads*, or press *Forget pads* and pair again.
   On a PC or PS4 the pad may still be bonded to that console.
 

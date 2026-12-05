@@ -56,6 +56,8 @@ CONF_STEP = "step"
 CONF_MAX_PADS = "max_pads"
 CONF_ROTATION_INTERVAL = "rotation_interval"
 CONF_FAILSAFE_TIMEOUT = "failsafe_timeout"
+CONF_ADVERTISING_INTERVAL = "advertising_interval"
+CONF_CONNECT_QUIET_TIME = "connect_quiet_time"
 CONF_CONNECT_DURATION = "connect_duration"
 CONF_ALLOW_NEW_PADS = "allow_new_pads"
 CONF_EMERGENCY_STOP_BUTTON = "emergency_stop_button"
@@ -240,6 +242,17 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_FAILSAFE_TIMEOUT, default="500ms"): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=5)),
+            ),
+            # BLE advertising interval for hub telegrams. Keep <= rotation_interval so
+            # every telegram gets aired; larger values free radio time for the pads.
+            cv.Optional(CONF_ADVERTISING_INTERVAL, default="20ms"): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(min=TimePeriod(milliseconds=20), max=TimePeriod(milliseconds=1000)),
+            ),
+            # Pause hub advertising while a pad connects (0s = never pause).
+            cv.Optional(CONF_CONNECT_QUIET_TIME, default="2s"): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(max=TimePeriod(seconds=10)),
             ),
             cv.Optional(CONF_CONNECT_DURATION, default="5s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_ALLOW_NEW_PADS, default=True): cv.boolean,
@@ -449,6 +462,8 @@ async def to_code(config):
     cg.add(var.set_max_pads(config[CONF_MAX_PADS]))
     cg.add(var.set_rotation_interval(config[CONF_ROTATION_INTERVAL].total_milliseconds))
     cg.add(var.set_failsafe_timeout(config[CONF_FAILSAFE_TIMEOUT].total_milliseconds))
+    cg.add(var.set_advertising_interval(config[CONF_ADVERTISING_INTERVAL].total_milliseconds))
+    cg.add(var.set_connect_quiet_time(config[CONF_CONNECT_QUIET_TIME].total_milliseconds))
     cg.add(var.set_connect_duration(config[CONF_CONNECT_DURATION].total_milliseconds))
     cg.add(var.set_allow_new_pads(config[CONF_ALLOW_NEW_PADS]))
     estop = config[CONF_EMERGENCY_STOP_BUTTON]

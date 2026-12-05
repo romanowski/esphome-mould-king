@@ -23,12 +23,16 @@ struct BtHostConfig {
   uint8_t max_pads{2};
   uint32_t rotation_interval_ms{25};
   uint32_t failsafe_timeout_ms{500};
+  uint32_t adv_interval_ms{20};    // BLE advertising interval (20..10240 ms)
+  uint32_t connect_quiet_ms{2000};  // pause hub advertising while a pad connects (0 = off)
   bool allow_new_pads{true};
 };
 
 // Starts the BT task. Call once from ESPHome setup().
 void bt_host_start(const BtHostConfig &cfg);
 bool bt_host_ready();
+// Clock used for PadState::last_update_ms. Use it for staleness checks.
+uint32_t bt_host_now_ms();
 
 // Copies the current state of pad `idx` (0-based). Thread-safe.
 void bt_host_get_pad(uint8_t idx, PadState &out);

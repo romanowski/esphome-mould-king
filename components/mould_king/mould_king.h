@@ -86,6 +86,8 @@ class MouldKingComponent : public Component {
   void set_max_pads(uint8_t n) { this->max_pads_ = n; }
   void set_rotation_interval(uint32_t ms) { this->rotation_interval_ = ms; }
   void set_failsafe_timeout(uint32_t ms) { this->failsafe_timeout_ = ms; }
+  void set_advertising_interval(uint32_t ms) { this->adv_interval_ = ms; }
+  void set_connect_quiet_time(uint32_t ms) { this->connect_quiet_ = ms; }
   void set_connect_duration(uint32_t ms) { this->connect_duration_ = ms; }
   void set_allow_new_pads(bool v) { this->allow_new_pads_ = v; }
   void set_emergency_stop_button(PadButton b) { this->estop_button_ = b; }
@@ -128,6 +130,8 @@ class MouldKingComponent : public Component {
   uint8_t max_pads_{2};
   uint32_t rotation_interval_{25};
   uint32_t failsafe_timeout_{500};
+  uint32_t adv_interval_{20};
+  uint32_t connect_quiet_{2000};
   uint32_t connect_duration_{5000};
   bool allow_new_pads_{true};
   bool enabled_{true};

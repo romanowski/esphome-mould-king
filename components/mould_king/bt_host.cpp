@@ -14,6 +14,7 @@
 // Some Bluepad32 3.10 headers (e.g. uni_main.h) lack extern "C" guards.
 extern "C" {
 #include <uni_bt.h>
+#include <uni_bt_conn.h>
 #include <uni_controller.h>
 #include <uni_error.h>
 #include <uni_gamepad.h>
@@ -53,6 +54,16 @@ std::atomic<uint32_t> g_cmd_rumble{0};  // (pad+1) << 16 | duration_ms
 
 uint32_t now_ms() { return (uint32_t) (esp_timer_get_time() / 1000); }
 
+// Pad feedback (light bar / LEDs / rumble) is sent a moment after "ready" so it
+// doesn't overlap the DS4 setup handshake (lightbar enable + calibration request).
+static constexpr uint32_t READY_FEEDBACK_DELAY_MS = 500;
+uint32_t g_ready_fx_at[MAX_PADS] = {};  // 0 = nothing pending (BT thread only)
+
+// Hub advertising is paused briefly while a pad connects, freeing the shared radio
+// for the Classic link setup (BT thread only).
+uint32_t g_quiet_until = 0;
+bool g_adv_paused = false;
+
 // ---------------------------------------------------------------------------
 // Advertiser (BT thread only)
 // ---------------------------------------------------------------------------
@@ -75,7 +86,28 @@ void pad_rumble(uni_hid_device_t *d, uint8_t force, uint16_t duration_ms) {
   d->report_parser.set_rumble(d, force, (uint8_t) (units > 255 ? 255 : units));
 }
 
+void apply_ready_feedback(int idx) {
+  uni_hid_device_t *d = uni_hid_device_get_instance_for_idx(idx);
+  if (d == nullptr || uni_bt_conn_get_state(&d->conn) != UNI_BT_CONN_STATE_DEVICE_READY)
+    return;
+  // Light bar / player LEDs show the pad number: 1 blue, 2 red, 3 green, 4 pink.
+  static const uint8_t colors[MAX_PADS][3] = {{0, 0, 255}, {255, 0, 0}, {0, 255, 0}, {255, 0, 128}};
+  if (d->report_parser.set_lightbar_color != nullptr)
+    d->report_parser.set_lightbar_color(d, colors[idx][0], colors[idx][1], colors[idx][2]);
+  if (d->report_parser.set_player_leds != nullptr)
+    d->report_parser.set_player_leds(d, (uint8_t) (1u << idx));
+  pad_rumble(d, 0x80, 150);
+}
+
 void process_one_command() {
+  const uint32_t now = now_ms();
+  for (int i = 0; i < (int) MAX_PADS; i++) {
+    if (g_ready_fx_at[i] != 0 && (int32_t) (now - g_ready_fx_at[i]) >= 0) {
+      g_ready_fx_at[i] = 0;
+      apply_ready_feedback(i);
+      return;
+    }
+  }
   uint32_t rumble = g_cmd_rumble.exchange(0);
   if (rumble != 0) {
     int pad = (int) (rumble >> 16) - 1;
@@ -112,6 +144,18 @@ void adv_tick(btstack_timer_source_t *ts) {
   }
   portEXIT_CRITICAL(&g_lock);
 
+  // Quiet period while a pad connects: stop advertising, resume afterwards.
+  if ((int32_t) (g_quiet_until - now_ms()) > 0) {
+    if (g_adv_started && !g_adv_paused) {
+      gap_advertisements_enable(0);
+      g_adv_paused = true;
+    }
+    have = false;
+  } else if (g_adv_paused) {
+    gap_advertisements_enable(1);
+    g_adv_paused = false;
+  }
+
   if (have && (!g_have_last || memcmp(g_last_aired, frame.data, MK_ADV_LEN) != 0)) {
     g_adv_buf_idx ^= 1;
     memcpy(g_adv_buf[g_adv_buf_idx], frame.data, MK_ADV_LEN);
@@ -123,11 +167,11 @@ void adv_tick(btstack_timer_source_t *ts) {
       // advertising; the official app uses ADV_IND as well. Connections are refused
       // in hci_event_handler().
       bd_addr_t null_addr = {0};
-      const uint16_t itvl = 0x20;  // 32 * 0.625 ms = 20 ms
+      const uint16_t itvl = (uint16_t) (g_cfg.adv_interval_ms * 8 / 5);  // units of 0.625 ms
       gap_advertisements_set_params(itvl, itvl, 0 /* ADV_IND */, 0, null_addr, 0x07, 0);
       gap_advertisements_enable(1);
       g_adv_started = true;
-      ESP_LOGI(TAG, "Hub advertising started (20 ms interval, rotation %u ms)",
+      ESP_LOGI(TAG, "Hub advertising started (%u ms interval, rotation %u ms)", (unsigned) g_cfg.adv_interval_ms,
                (unsigned) g_cfg.rotation_interval_ms);
     }
   }
@@ -138,11 +182,65 @@ void adv_tick(btstack_timer_source_t *ts) {
   btstack_run_loop_add_timer(ts);
 }
 
+const char *hci_reason_str(uint8_t r) {
+  switch (r) {
+    case 0x05:
+      return "authentication failure";
+    case 0x06:
+      return "PIN or key missing (pad paired elsewhere? pair again with Share+PS)";
+    case 0x08:
+      return "connection timeout (radio link lost)";
+    case 0x13:
+      return "pad closed the connection";
+    case 0x16:
+      return "closed by the bridge (Bluepad32)";
+    case 0x22:
+      return "LMP response timeout";
+    case 0x3B:
+      return "unacceptable connection parameters";
+    case 0x3D:
+      return "MIC failure";
+    case 0x3E:
+      return "connection failed to be established";
+    default:
+      return "see Bluetooth spec error codes";
+  }
+}
+
 void hci_event_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
   (void) channel;
   (void) size;
   if (packet_type != HCI_EVENT_PACKET)
     return;
+  // Diagnostics for pad links: Bluepad32's own logs go to the serial port only.
+  switch (hci_event_packet_get_type(packet)) {
+    case HCI_EVENT_DISCONNECTION_COMPLETE: {
+      const uint8_t reason = hci_event_disconnection_complete_get_reason(packet);
+      ESP_LOGW(TAG, "BT link 0x%04x closed: reason 0x%02x (%s)",
+               hci_event_disconnection_complete_get_connection_handle(packet), reason, hci_reason_str(reason));
+      return;
+    }
+    case HCI_EVENT_CONNECTION_COMPLETE: {
+      const uint8_t status = hci_event_connection_complete_get_status(packet);
+      if (status != 0)
+        ESP_LOGW(TAG, "BT connection failed: 0x%02x (%s)", status, hci_reason_str(status));
+      return;
+    }
+    case HCI_EVENT_AUTHENTICATION_COMPLETE_EVENT: {
+      const uint8_t status = hci_event_authentication_complete_get_status(packet);
+      if (status != 0)
+        ESP_LOGW(TAG, "BT authentication failed: 0x%02x (%s)", status, hci_reason_str(status));
+      return;
+    }
+    case HCI_EVENT_ENCRYPTION_CHANGE: {
+      const uint8_t status = hci_event_encryption_change_get_status(packet);
+      if (status != 0)
+        ESP_LOGW(TAG, "BT encryption failed: 0x%02x (%s)", status, hci_reason_str(status));
+      return;
+    }
+    default:
+      break;
+  }
   if (hci_event_packet_get_type(packet) != HCI_EVENT_LE_META)
     return;
   const uint8_t sub = hci_event_le_meta_get_subevent_code(packet);
@@ -214,7 +312,11 @@ void plat_on_init_complete() {
   g_ready.store(true);
 }
 
-void plat_on_device_connected(uni_hid_device_t *d) { ESP_LOGI(TAG, "Pad connected (slot %d)", pad_index(d) + 1); }
+void plat_on_device_connected(uni_hid_device_t *d) {
+  ESP_LOGI(TAG, "Pad connected (slot %d)", pad_index(d) + 1);
+  if (g_cfg.connect_quiet_ms > 0)
+    g_quiet_until = now_ms() + g_cfg.connect_quiet_ms;
+}
 
 void plat_on_device_disconnected(uni_hid_device_t *d) {
   int idx = pad_index(d);
@@ -233,13 +335,8 @@ uni_error_t plat_on_device_ready(uni_hid_device_t *d) {
     return UNI_ERROR_NO_SLOTS;
   }
   ESP_LOGI(TAG, "Pad %d ready", idx + 1);
-  // Light bar / player LEDs show the pad number: 1 blue, 2 red, 3 green, 4 pink.
-  static const uint8_t colors[MAX_PADS][3] = {{0, 0, 255}, {255, 0, 0}, {0, 255, 0}, {255, 0, 128}};
-  if (d->report_parser.set_lightbar_color != nullptr)
-    d->report_parser.set_lightbar_color(d, colors[idx][0], colors[idx][1], colors[idx][2]);
-  if (d->report_parser.set_player_leds != nullptr)
-    d->report_parser.set_player_leds(d, (uint8_t) (1u << idx));
-  pad_rumble(d, 0x80, 150);
+  uint32_t at = now_ms() + READY_FEEDBACK_DELAY_MS;
+  g_ready_fx_at[idx] = at == 0 ? 1 : at;
 
   portENTER_CRITICAL(&g_lock);
   g_pads[idx] = PadState{};
@@ -302,6 +399,7 @@ void bt_host_start(const BtHostConfig &cfg) {
 }
 
 bool bt_host_ready() { return g_ready.load(); }
+uint32_t bt_host_now_ms() { return now_ms(); }
 
 void bt_host_get_pad(uint8_t idx, PadState &out) {
   if (idx >= MAX_PADS) {

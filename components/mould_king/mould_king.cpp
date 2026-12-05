@@ -59,6 +59,8 @@ void MouldKingComponent::setup() {
   cfg.rotation_interval_ms = this->rotation_interval_;
   cfg.failsafe_timeout_ms = this->failsafe_timeout_;
   cfg.allow_new_pads = this->allow_new_pads_;
+  cfg.adv_interval_ms = this->adv_interval_;
+  cfg.connect_quiet_ms = this->connect_quiet_;
   bt_host_start(cfg);
 
   // Bind hubs that were switched on together with the bridge.
@@ -76,8 +78,10 @@ void MouldKingComponent::setup() {
 void MouldKingComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Mould King bridge:");
   ESP_LOGCONFIG(TAG, "  Max pads: %u", this->max_pads_);
-  ESP_LOGCONFIG(TAG, "  Rotation interval: %ums, failsafe: %ums", (unsigned) this->rotation_interval_,
+  ESP_LOGCONFIG(TAG, "  Rotation interval: %ums, advertising interval: %ums, failsafe: %ums",
+                (unsigned) this->rotation_interval_, (unsigned) this->adv_interval_,
                 (unsigned) this->failsafe_timeout_);
+  ESP_LOGCONFIG(TAG, "  Connect quiet time: %ums", (unsigned) this->connect_quiet_);
   for (auto *h : this->hubs_) {
     ESP_LOGCONFIG(TAG, "  Hub '%s': %s index %u address %s", h->get_name(),
                   h->get_type() == HubType::MK6 ? "MK6" : "MK4", h->get_index(),
@@ -108,11 +112,13 @@ void MouldKingComponent::update_pad_entities_(uint8_t pad, const PadState &s, bo
 void MouldKingComponent::loop() {
   const uint32_t now = millis();
 
-  // 1) Pads
+  // 1) Pads. Pad timestamps come from the BT host clock; compare against the same clock.
+  const uint32_t bt_now = bt_host_now_ms();
   for (uint8_t p = 0; p < MAX_PADS; p++) {
     bt_host_get_pad(p, this->pads_[p]);
     const PadState &s = this->pads_[p];
-    this->alive_[p] = p < this->max_pads_ && s.connected && (now - s.last_update_ms) <= this->failsafe_timeout_;
+    const int32_t age = (int32_t) (bt_now - s.last_update_ms);
+    this->alive_[p] = p < this->max_pads_ && s.connected && age <= (int32_t) this->failsafe_timeout_;
     if (this->prev_alive_[p] && !this->alive_[p])
       ESP_LOGW(TAG, "Pad %u lost -> its outputs stop", p + 1);
     this->update_pad_entities_(p, s, this->alive_[p]);
