@@ -362,18 +362,66 @@ void uni_esp32_enable_uart_output(int enabled) { (void) enabled; }
 """
 
 
+# Replaces bluepad32's uni_log.c: route its messages (often printed in fragments)
+# line by line into the ESPHome logger (tag "bluepad32") instead of the UART only.
+_UNI_LOG_REPLACEMENT = """\
+// Replaced by the ESPHome mould_king component (see components/mould_king/__init__.py).
+#include "uni_log.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+// Implemented in components/mould_king/bt_host.cpp.
+void mk_bluepad32_log_line(const char* line);
+
+static char s_line[256];
+static size_t s_len;
+
+void uni_log(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    uni_logv(format, args);
+    va_end(args);
+}
+
+void uni_logv(const char* format, va_list args) {
+    char buf[256];
+    int n = vsnprintf(buf, sizeof(buf), format, args);
+    if (n <= 0)
+        return;
+    if (n >= (int)sizeof(buf))
+        n = sizeof(buf) - 1;
+    for (int i = 0; i < n; i++) {
+        char c = buf[i];
+        if (c == '\\n' || s_len >= sizeof(s_line) - 1) {
+            s_line[s_len] = 0;
+            if (s_len > 0)
+                mk_bluepad32_log_line(s_line);
+            s_len = 0;
+            if (c == '\\n')
+                continue;
+        }
+        if (c != '\\r')
+            s_line[s_len++] = c;
+    }
+}
+"""
+
+
 def _patched_bluepad32(bp32_components: Path) -> Path:
     """Return a directory containing a patched copy of the 'bluepad32' IDF component."""
     src = bp32_components / "bluepad32"
     out_root = bp32_components.parent.parent.parent / f"{bp32_components.parent.parent.name}-idf"
     marker = out_root / ".patched"
-    stamp = f"{src}:v1"
+    stamp = f"{src}:v2"
     if marker.is_file() and marker.read_text() == stamp:
         return out_root / "bluepad32"
     if out_root.exists():
         shutil.rmtree(out_root)
     shutil.copytree(src, out_root / "bluepad32")
     (out_root / "bluepad32" / "uni_esp32.c").write_text(_UNI_ESP32_REPLACEMENT)
+    (out_root / "bluepad32" / "uni_log.c").write_text(_UNI_LOG_REPLACEMENT)
     marker.write_text(stamp)
     return out_root / "bluepad32"
 

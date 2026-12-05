@@ -439,6 +439,9 @@ uint32_t bt_host_frames_aired() { return g_frames_aired.load(std::memory_order_r
 
 }  // namespace mkcore
 
+// Bluepad32 log lines (see the uni_log.c replacement generated in __init__.py).
+extern "C" void mk_bluepad32_log_line(const char *line) { ESP_LOGI("bluepad32", "%s", line); }
+
 // Bluepad32 looks this symbol up when CONFIG_BLUEPAD32_PLATFORM_CUSTOM is set.
 extern "C" struct uni_platform *uni_platform_custom_create(void) {
   using namespace mkcore;
