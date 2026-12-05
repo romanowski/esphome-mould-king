@@ -5,6 +5,7 @@ BLE advertisements through the same BTstack instance. ESPHome's own BLE
 components (Bluedroid/NimBLE) cannot run at the same time.
 """
 
+import os
 from pathlib import Path
 import shutil
 
@@ -30,10 +31,11 @@ MULTI_CONF = False
 DOMAIN = "mould_king"
 
 BLUEPAD32_URL = "https://github.com/ricardoquesada/bluepad32.git"
-BLUEPAD32_REF = "release_v3.10.3"
-# The btstack submodule commit pinned by bluepad32 release_v3.10.3.
+# 5.0 is the first Bluepad32 line supporting ESP-IDF 5.5 (forced by ESPHome 2026.11).
+BLUEPAD32_REF = "5.0.0-beta1"
+# The btstack submodule commit pinned by bluepad32 5.0.0-beta1.
 BTSTACK_URL = "https://github.com/bluekitchen/btstack.git"
-BTSTACK_REF = "d30de50130b2838470ab89e3ae004198f0188810"
+BTSTACK_REF = "9edb5d82ea6ec4466a393415d65030929330acdf"
 
 CONF_MOULD_KING_ID = "mould_king_id"
 CONF_HUBS = "hubs"
@@ -279,55 +281,13 @@ MOULD_KING_CHILD_SCHEMA = cv.Schema(
 )
 
 
-# Mirrors btstack/port/esp32/integrate_btstack.py, which copies the BTstack sources
-# into the IDF component directory (the pinned BTstack has no BTSTACK_ROOT support).
-_BTSTACK_DIRS = [
-    "src",
-    "3rd-party/bluedroid",
-    "3rd-party/hxcmod-player",
-    "3rd-party/lwip/dhcp-server",
-    "3rd-party/lc3-google",
-    "3rd-party/md5",
-    "3rd-party/micro-ecc",
-    "3rd-party/yxml",
-    "platform/freertos",
-    "platform/lwip",
-    "tool",
-]
-_BTSTACK_EMBEDDED_FILES = [
-    "hal_time_ms.h",
-    "hal_uart_dma.h",
-    "hci_dump_embedded_stdout.h",
-    "hci_dump_embedded_stdout.c",
-]
-
-
-def _integrate_btstack(btstack_dir: Path) -> Path:
-    """Return a directory containing an integrated 'btstack' IDF component."""
-    out_root = btstack_dir.parent / f"{btstack_dir.name}-idf"
-    comp = out_root / "btstack"
-    marker = out_root / ".integrated"
-    if marker.is_file() and marker.read_text() == str(btstack_dir):
-        return out_root
-    if out_root.exists():
-        shutil.rmtree(out_root)
-    shutil.copytree(btstack_dir / "port" / "esp32" / "components" / "btstack", comp)
-    for d in _BTSTACK_DIRS:
-        shutil.copytree(btstack_dir / d, comp / d)
-    emb = comp / "platform" / "embedded"
-    emb.mkdir(parents=True)
-    for f in _BTSTACK_EMBEDDED_FILES:
-        shutil.copy(btstack_dir / "platform" / "embedded" / f, emb / f)
-    marker.write_text(str(btstack_dir))
-    return out_root
-
-
 _CONSOLE_STUBS = {
     "cmd_nvs": ("void register_nvs(void) {}\n",),
     "cmd_system": (
         "void register_system(void) {}\n"
         "void register_system_common(void) {}\n"
-        "void register_system_sleep(void) {}\n"
+        "void register_system_deep_sleep(void) {}\n"
+        "void register_system_light_sleep(void) {}\n"
         "void cmd_system_version(void) {}\n",
     ),
 }
@@ -336,7 +296,7 @@ _CONSOLE_STUBS = {
 def _console_stubs(bp32_components: Path) -> list[Path]:
     """bluepad32 unconditionally REQUIRES cmd_nvs/cmd_system (console helpers).
     The console is disabled here, so provide stub components that ship the real
-    headers with empty implementations."""
+    headers with empty implementations (the real ones pull in many IDF drivers)."""
     out_root = bp32_components.parent.parent.parent / f"{bp32_components.parent.parent.name}-stubs"
     dirs = []
     for name, (body,) in _CONSOLE_STUBS.items():
@@ -345,45 +305,27 @@ def _console_stubs(bp32_components: Path) -> list[Path]:
         shutil.copy(bp32_components / name / f"{name}.h", d / f"{name}.h")
         (d / f"{name}_stub.c").write_text(f'#include "{name}.h"\n{body}')
         (d / "CMakeLists.txt").write_text(
-            f'idf_component_register(SRCS "{name}_stub.c" INCLUDE_DIRS . REQUIRES console driver spi_flash nvs_flash)\n'
+            f'idf_component_register(SRCS "{name}_stub.c" INCLUDE_DIRS . REQUIRES console)\n'
         )
         dirs.append(d)
     return dirs
 
 
-# Replaces bluepad32's uni_esp32.c: its UART takeover (not used here, it would
-# silence ESPHome's logger) relies on newlib internals (__sf_fake_stdin) that
-# ESP-IDF 5.5 no longer provides.
-_UNI_ESP32_REPLACEMENT = """\
-// Replaced by the ESPHome mould_king component (see components/mould_king/__init__.py).
-#include "uni_esp32.h"
-int uni_esp32_main(void) { return 0; }
-void uni_esp32_enable_uart_output(int enabled) { (void) enabled; }
-"""
-
-
-# Replaces bluepad32's uni_log.c: route its messages (often printed in fragments)
-# line by line into the ESPHome logger (tag "bluepad32") instead of the UART only.
+# Replaces bluepad32's arch/uni_log_esp32.c: route its messages (often printed in
+# fragments) line by line into the ESPHome logger (tag "bluepad32"); the original
+# writes to the UART only.
 _UNI_LOG_REPLACEMENT = """\
 // Replaced by the ESPHome mould_king component (see components/mould_king/__init__.py).
 #include "uni_log.h"
 
 #include <stdarg.h>
 #include <stdio.h>
-#include <string.h>
 
 // Implemented in components/mould_king/bt_host.cpp.
 void mk_bluepad32_log_line(const char* line);
 
 static char s_line[256];
 static size_t s_len;
-
-void uni_log(const char* format, ...) {
-    va_list args;
-    va_start(args, format);
-    uni_logv(format, args);
-    va_end(args);
-}
 
 void uni_logv(const char* format, va_list args) {
     char buf[256];
@@ -410,20 +352,46 @@ void uni_logv(const char* format, va_list args) {
 
 
 def _patched_bluepad32(bp32_components: Path) -> Path:
-    """Return a directory containing a patched copy of the 'bluepad32' IDF component."""
+    """Return a patched copy of the 'bluepad32' IDF component."""
     src = bp32_components / "bluepad32"
     out_root = bp32_components.parent.parent.parent / f"{bp32_components.parent.parent.name}-idf"
     marker = out_root / ".patched"
-    stamp = f"{src}:v2"
+    stamp = f"{src}:v3"
     if marker.is_file() and marker.read_text() == stamp:
         return out_root / "bluepad32"
     if out_root.exists():
         shutil.rmtree(out_root)
     shutil.copytree(src, out_root / "bluepad32")
-    (out_root / "bluepad32" / "uni_esp32.c").write_text(_UNI_ESP32_REPLACEMENT)
-    (out_root / "bluepad32" / "uni_log.c").write_text(_UNI_LOG_REPLACEMENT)
+    (out_root / "bluepad32" / "arch" / "uni_log_esp32.c").write_text(_UNI_LOG_REPLACEMENT)
     marker.write_text(stamp)
     return out_root / "bluepad32"
+
+
+def _patched_btstack_component(btstack_dir: Path) -> list[Path]:
+    """Copy of btstack's ESP32 port component without `include(BTstack_project)`.
+
+    That project-level helper sets the BTSTACK_ROOT IDF build property, which
+    fails in IDF's script-mode requirements pass when the property isn't set at
+    project level (ESPHome's generated project can't). The component itself falls
+    back to the BTSTACK_ROOT variable / environment variable."""
+    src = btstack_dir / "port" / "esp32" / "components" / "btstack"
+    out = btstack_dir.parent / f"{btstack_dir.name}-idf" / "btstack"
+    cfg = out.parent / "btstack_config"  # default btstack_config.h component
+    marker = out.parent / ".patched"
+    stamp = f"{src}:v2"
+    if marker.is_file() and marker.read_text() == stamp:
+        return [out, cfg]
+    if out.parent.exists():
+        shutil.rmtree(out.parent)
+    shutil.copytree(src, out)
+    shutil.copytree(src.parent / "btstack_config", cfg)
+    cml = out / "CMakeLists.txt"
+    text = cml.read_text()
+    if "include(BTstack_project)" not in text:
+        raise cv.Invalid("unexpected btstack component layout (BTstack_project include not found)")
+    cml.write_text(text.replace("include(BTstack_project)", "# include(BTstack_project)  # removed by ESPHome mould_king"))
+    marker.write_text(stamp)
+    return [out, cfg]
 
 
 def _setup_bluetooth_stack(config):
@@ -437,7 +405,13 @@ def _setup_bluetooth_stack(config):
     bp32_components = Path(bp32_dir) / "src" / "components"
     if not (bp32_components / "bluepad32").is_dir():
         raise cv.Invalid(f"expected bluepad32 IDF component in {bp32_components}")
-    btstack_components = _integrate_btstack(Path(btstack_dir))
+    if not (Path(btstack_dir) / "port" / "esp32" / "components" / "btstack").is_dir():
+        raise cv.Invalid(f"expected btstack ESP32 port in {btstack_dir}")
+    btstack_components = _patched_btstack_component(Path(btstack_dir))
+    # The btstack component locates its sources via BTSTACK_ROOT (CMake variable,
+    # falling back to the environment; cmake runs as a child of this process).
+    os.environ["BTSTACK_ROOT"] = str(btstack_dir)
+    cg.add_cmake_arg("BTSTACK_ROOT", str(btstack_dir))
 
     # Re-declare EXTRA_COMPONENT_DIRS (ESPHome sets it to <build>/src just before
     # the cmake args) so IDF discovers the bluepad32 and btstack components. The
@@ -451,13 +425,29 @@ def _setup_bluetooth_stack(config):
             for p in (
                 src_dir,
                 _patched_bluepad32(bp32_components),
-                btstack_components / "btstack",
+                *btstack_components,
                 *_console_stubs(bp32_components),
             )
         ),
     )
 
-    for comp in ("bt", "nvs_flash", "app_update", "esp_timer", "esp_coex", "lwip", "console", "driver", "esp_driver_gpio", "spi_flash"):
+    for comp in (
+        "bt",
+        "nvs_flash",
+        "app_update",
+        "esp_timer",
+        "esp_coex",
+        "lwip",
+        "console",
+        "driver",
+        "spi_flash",
+        # REQUIRES of bluepad32 5.0
+        "esp_driver_gpio",
+        "esp_driver_ledc",
+        "esp_driver_spi",
+        "esp_driver_gptimer",
+        "esp_driver_uart",
+    ):
         esp32.include_builtin_idf_component(comp)
     esp32.request_bluetooth()
     esp32.request_software_coexistence()
@@ -467,7 +457,8 @@ def _setup_bluetooth_stack(config):
     esp32.add_src_cmake(
         "idf_component_get_property(_mk_bp32_lib bluepad32 COMPONENT_LIB)\n"
         "idf_component_get_property(_mk_btstack_lib btstack COMPONENT_LIB)\n"
-        "target_link_libraries(${COMPONENT_LIB} PUBLIC ${_mk_bp32_lib} ${_mk_btstack_lib})"
+        "idf_component_get_property(_mk_btstack_cfg_lib btstack_config COMPONENT_LIB)\n"
+        "target_link_libraries(${COMPONENT_LIB} PUBLIC ${_mk_bp32_lib} ${_mk_btstack_lib} ${_mk_btstack_cfg_lib})"
     )
 
     max_pads = config[CONF_MAX_PADS]
@@ -493,7 +484,8 @@ def _setup_bluetooth_stack(config):
         "CONFIG_BLUEPAD32_CONSOLE_NVS_COMMAND_ENABLE": False,
         "CONFIG_BLUEPAD32_ENABLE_BLE_BY_DEFAULT": False,
         "CONFIG_BLUEPAD32_ENABLE_VIRTUAL_DEVICE_BY_DEFAULT": False,
-        "CONFIG_BLUEPAD32_UART_OUTPUT_ENABLE": False,
+        # Bluepad32's BLE GATT config service would advertise and fight the hub adverts.
+        "CONFIG_BLUEPAD32_BLE_SERVICE_ENABLED": False,
         # BTstack
         "CONFIG_BTSTACK_AUDIO": False,
     }

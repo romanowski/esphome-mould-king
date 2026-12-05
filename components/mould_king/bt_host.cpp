@@ -11,17 +11,7 @@
 #include <btstack.h>
 #include <btstack_port_esp32.h>
 #include <btstack_run_loop.h>
-// Some Bluepad32 3.10 headers (e.g. uni_main.h) lack extern "C" guards.
-extern "C" {
-#include <uni_bt.h>
-#include <uni_bt_conn.h>
-#include <uni_controller.h>
-#include <uni_error.h>
-#include <uni_gamepad.h>
-#include <uni_hid_device.h>
-#include <uni_main.h>
-#include <uni_platform.h>
-}
+#include <uni.h>
 
 namespace mkcore {
 
@@ -46,8 +36,8 @@ AdvFrame g_stop_frames[MAX_FRAMES];
 size_t g_num_stop_frames = 0;
 uint32_t g_frames_updated_ms = 0;
 
-// Commands posted from ESPHome, consumed on the BT thread (one per tick, because
-// Bluepad32's *_safe() helpers share a single run-loop registration).
+// Commands posted from ESPHome, consumed on the BT thread by the advertiser tick,
+// which may call Bluepad32's *_unsafe() (BT-thread-only) functions directly.
 std::atomic<int> g_cmd_allow_new{-1};  // -1 = none, 0/1 = requested state
 std::atomic<bool> g_cmd_forget{false};
 std::atomic<uint32_t> g_cmd_rumble{0};  // (pad+1) << 16 | duration_ms
@@ -78,12 +68,10 @@ bool g_adv_started = false;
 uint8_t g_last_aired[MK_ADV_LEN];
 bool g_have_last = false;
 
-// Bluepad32 3.10 rumble API: duration in 4 ms units (255 ~= 1 s).
 void pad_rumble(uni_hid_device_t *d, uint8_t force, uint16_t duration_ms) {
-  if (d == nullptr || d->report_parser.set_rumble == nullptr)
+  if (d == nullptr || d->report_parser.play_dual_rumble == nullptr)
     return;
-  uint32_t units = duration_ms / 4;
-  d->report_parser.set_rumble(d, force, (uint8_t) (units > 255 ? 255 : units));
+  d->report_parser.play_dual_rumble(d, 0 /* start delay */, duration_ms, force /* weak */, force / 2 /* strong */);
 }
 
 void apply_ready_feedback(int idx) {
@@ -117,13 +105,16 @@ void process_one_command() {
   }
   if (g_cmd_forget.exchange(false)) {
     ESP_LOGW(TAG, "Forgetting all paired pads");
-    uni_bt_del_keys_safe();
+    uni_bt_del_keys_unsafe();
     return;
   }
   int allow = g_cmd_allow_new.exchange(-1);
   if (allow >= 0) {
-    ESP_LOGI(TAG, "New pad connections %s", allow ? "allowed" : "blocked");
-    uni_bt_enable_new_connections_safe(allow != 0);
+    ESP_LOGI(TAG, "Scanning for new pads %s", allow ? "on" : "off");
+    if (allow)
+      uni_bt_start_scanning_and_autoconnect_unsafe();
+    else
+      uni_bt_stop_scanning_unsafe();
     return;
   }
 }
@@ -305,11 +296,20 @@ void plat_init(int argc, const char **argv) {
 
 void plat_on_init_complete() {
   ESP_LOGI(TAG, "Bluepad32 ready");
-  // Scanning for new pads is toggled through the command queue so it follows
-  // the pairing switch; previously paired pads can always reconnect.
+  // Paired pads reconnect by paging us: always accept incoming connections.
+  uni_bt_allow_incoming_connections(true);
+  // Scanning for new (unpaired) pads follows the pairing switch.
   g_cmd_allow_new.store(g_cfg.allow_new_pads ? 1 : 0);
   adv_start();
   g_ready.store(true);
+}
+
+uni_error_t plat_on_device_discovered(bd_addr_t addr, const char *name, uint16_t cod, uint8_t rssi) {
+  (void) addr;
+  (void) cod;
+  (void) rssi;
+  ESP_LOGI(TAG, "Discovered %s", name != nullptr && name[0] ? name : "controller");
+  return UNI_ERROR_SUCCESS;  // Bluepad32 already filters by supported device class
 }
 
 void plat_on_device_connected(uni_hid_device_t *d) {
@@ -363,15 +363,16 @@ void plat_on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
   s.brake = gp.brake;
   s.throttle = gp.throttle;
   s.buttons = to_buttons(gp);
-  s.battery = ctl->battery;
+  // Bluepad32 5: 0 = unknown, 1..255 = empty..full. PadState: 0..254, 255 = unknown.
+  s.battery = ctl->battery == 0 ? 255 : (uint8_t) (ctl->battery - 1);
   portENTER_CRITICAL(&g_lock);
   g_pads[idx] = s;
   portEXIT_CRITICAL(&g_lock);
 }
 
-int32_t plat_get_property(uni_platform_property_t key) {
-  (void) key;
-  return -1;
+const uni_property_t *plat_get_property(uni_property_idx_t idx) {
+  (void) idx;
+  return nullptr;
 }
 
 void plat_on_oob_event(uni_platform_oob_event_t event, void *data) {
@@ -379,11 +380,28 @@ void plat_on_oob_event(uni_platform_oob_event_t event, void *data) {
   (void) data;
 }
 
+struct uni_platform *platform() {
+  static struct uni_platform plat = {};
+  plat.name = "esphome_mould_king";
+  plat.init = plat_init;
+  plat.on_init_complete = plat_on_init_complete;
+  plat.on_device_discovered = plat_on_device_discovered;
+  plat.on_device_connected = plat_on_device_connected;
+  plat.on_device_disconnected = plat_on_device_disconnected;
+  plat.on_device_ready = plat_on_device_ready;
+  plat.on_controller_data = plat_on_controller_data;
+  plat.get_property = plat_get_property;
+  plat.on_oob_event = plat_on_oob_event;
+  return &plat;
+}
+
 void bt_task(void *arg) {
   (void) arg;
   // Configure BTstack for the ESP32 VHCI controller, then run Bluepad32.
   btstack_init();
-  uni_main(0, nullptr);  // does not return
+  uni_platform_set_custom(platform());
+  uni_init(0, nullptr);
+  btstack_run_loop_execute();  // does not return
   vTaskDelete(nullptr);
 }
 
@@ -439,21 +457,5 @@ uint32_t bt_host_frames_aired() { return g_frames_aired.load(std::memory_order_r
 
 }  // namespace mkcore
 
-// Bluepad32 log lines (see the uni_log.c replacement generated in __init__.py).
+// Bluepad32 log lines (see the uni_log_esp32.c replacement generated in __init__.py).
 extern "C" void mk_bluepad32_log_line(const char *line) { ESP_LOGI("bluepad32", "%s", line); }
-
-// Bluepad32 looks this symbol up when CONFIG_BLUEPAD32_PLATFORM_CUSTOM is set.
-extern "C" struct uni_platform *uni_platform_custom_create(void) {
-  using namespace mkcore;
-  static struct uni_platform plat = {};
-  plat.name = (char *) "esphome_mould_king";
-  plat.init = plat_init;
-  plat.on_init_complete = plat_on_init_complete;
-  plat.on_device_connected = plat_on_device_connected;
-  plat.on_device_disconnected = plat_on_device_disconnected;
-  plat.on_device_ready = plat_on_device_ready;
-  plat.on_controller_data = plat_on_controller_data;
-  plat.get_property = plat_get_property;
-  plat.on_oob_event = plat_on_oob_event;
-  return &plat;
-}

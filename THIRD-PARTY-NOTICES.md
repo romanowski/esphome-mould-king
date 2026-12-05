@@ -35,7 +35,9 @@ https://github.com/jrichter24/moldqueen (`linux-core/reference/`, `esp32-core/te
 ## Downloaded at build time (not vendored)
 
 - **Bluepad32** (https://github.com/ricardoquesada/bluepad32), Apache License 2.0.
-  Pinned to `release_v3.10.3`; `uni_esp32.c` is replaced by a stub at build time.
+  Pinned to `5.0.0-beta1`; at build time `arch/uni_log_esp32.c` is replaced to route
+  logs into ESPHome, and the `cmd_nvs`/`cmd_system` console helpers are stubbed.
 - **BTstack** (https://github.com/bluekitchen/btstack), BlueKitchen license: free for
   non-commercial use; commercial use requires a license from BlueKitchen GmbH.
-  Pinned to the commit used by Bluepad32 `release_v3.10.3`.
+  Pinned to the commit used by Bluepad32 `5.0.0-beta1`; the ESP32 port component's
+  `include(BTstack_project)` line is removed at build time.
