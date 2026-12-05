@@ -156,7 +156,14 @@ binary_sensor:
   - { platform: mould_king, pad: 1, name: "Pad 1 connected" }
 sensor:
   - { platform: mould_king, pad: 1, name: "Pad 1 battery" }
+text_sensor:
+  - { platform: mould_king, type: status, name: "Bridge status" }      # "Pads 1/2 | driving crane | pairing on"
+  - { platform: mould_king, type: pad, pad: 1, name: "Pad 1" }         # "connected, battery 80%"
+  - { platform: mould_king, type: hub, hub: crane, name: "Crane" }     # "binding (7s left)" / "idle" / "A +45%  B -20%"
 ```
+
+Hubs never answer, so a hub's status shows what the bridge is *sending* it, not a
+confirmation that the hub is listening.
 
 ## How it works
 

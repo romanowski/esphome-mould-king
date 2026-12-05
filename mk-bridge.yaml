@@ -59,6 +59,13 @@ mould_king:
     - { pad: 2, hub: truck, output: C, buttons: { forward: dpad_right, reverse: dpad_left }, mode: latch }
     - { pad: 2, hub: truck, output: D, buttons: { forward: r1, reverse: l1 }, mode: step, step: 25% }
 
+text_sensor:
+  - { platform: mould_king, type: status, name: "Bridge status" }
+  - { platform: mould_king, type: pad, pad: 1, name: "Pad 1" }
+  - { platform: mould_king, type: pad, pad: 2, name: "Pad 2" }
+  - { platform: mould_king, type: hub, hub: crane, name: "Crane" }
+  - { platform: mould_king, type: hub, hub: truck, name: "Truck" }
+
 switch:
   - { platform: mould_king, type: enable, name: "Outputs enabled" }
   - { platform: mould_king, type: pairing, name: "Allow new pads" }

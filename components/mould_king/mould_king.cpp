@@ -204,7 +204,86 @@ void MouldKingComponent::loop() {
   const bool connecting = (int32_t) (this->connect_until_ - now) > 0;
   size_t n = this->build_frames_(frames, connecting, false);
   bt_host_set_frames(frames, n);
+
+#ifdef USE_TEXT_SENSOR
+  this->update_text_sensors_(now, connecting);
+#endif
 }
+
+#ifdef USE_TEXT_SENSOR
+static void publish_if_changed(text_sensor::TextSensor *s, const std::string &v) {
+  if (s != nullptr && (!s->has_state() || s->get_state() != v))
+    s->publish_state(v);
+}
+
+void MouldKingComponent::update_text_sensors_(uint32_t now, bool connecting) {
+  if ((now - this->last_text_ms_) < 500)
+    return;
+  this->last_text_ms_ = now;
+  char buf[96];
+  const unsigned bind_left = connecting ? (unsigned) ((this->connect_until_ - now + 999) / 1000) : 0;
+
+  uint8_t pads_on = 0;
+  for (uint8_t p = 0; p < this->max_pads_; p++) {
+    const PadState &s = this->pads_[p];
+    if (this->alive_[p])
+      pads_on++;
+    if (!this->alive_[p]) {
+      publish_if_changed(this->pad_text_[p], "disconnected");
+    } else if (s.battery == 255) {
+      publish_if_changed(this->pad_text_[p], "connected");
+    } else {
+      snprintf(buf, sizeof(buf), "connected, battery %u%%", (unsigned) std::lround(s.battery * 100.0f / 254.0f));
+      publish_if_changed(this->pad_text_[p], buf);
+    }
+  }
+
+  // Hubs are receive-only: this shows what the bridge sends, not hub feedback.
+  std::string driving;
+  for (auto *h : this->hubs_) {
+    std::string st;
+    if (connecting) {
+      snprintf(buf, sizeof(buf), "binding (%us left)", bind_left);
+      st = buf;
+    } else if (!this->enabled_) {
+      st = "stopped (outputs disabled)";
+    } else {
+      for (uint8_t o = 0; o < h->num_outputs(); o++) {
+        const int pct = (int) std::lround(h->value[o] * 100.0f);
+        if (pct == 0)
+          continue;
+        snprintf(buf, sizeof(buf), "%s%c %+d%%", st.empty() ? "" : "  ", 'A' + o, pct);
+        st += buf;
+      }
+      if (st.empty()) {
+        st = "idle";
+      } else {
+        if (!driving.empty())
+          driving += ", ";
+        driving += h->get_name();
+      }
+    }
+    publish_if_changed(h->status_text, st);
+  }
+
+  std::string status;
+  snprintf(buf, sizeof(buf), "Pads %u/%u", pads_on, this->max_pads_);
+  status = buf;
+  if (connecting) {
+    snprintf(buf, sizeof(buf), " | binding hubs (%us)", bind_left);
+    status += buf;
+  } else if (!this->enabled_) {
+    status += " | outputs disabled";
+  } else if (!driving.empty()) {
+    status += " | driving " + driving;
+  } else {
+    status += " | idle";
+  }
+  if (this->allow_new_pads_)
+    status += " | pairing on";
+  publish_if_changed(this->status_text_, status);
+}
+#endif
 
 size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool stop) {
   size_t n = 0;

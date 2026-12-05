@@ -21,6 +21,9 @@
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
+#ifdef USE_TEXT_SENSOR
+#include "esphome/components/text_sensor/text_sensor.h"
+#endif
 
 #include "bt_host.h"
 #include "mapper.h"
@@ -66,6 +69,9 @@ class MkHub {
   float value[OUTPUTS_PER_HUB]{};      // what is being sent
 #ifdef USE_NUMBER
   number::Number *numbers[OUTPUTS_PER_HUB]{};
+#endif
+#ifdef USE_TEXT_SENSOR
+  text_sensor::TextSensor *status_text{nullptr};
 #endif
 
  protected:
@@ -119,6 +125,11 @@ class MouldKingComponent : public Component {
 #ifdef USE_NUMBER
   void register_output_number(MkHub *hub, uint8_t output, number::Number *n) { hub->numbers[output] = n; }
 #endif
+#ifdef USE_TEXT_SENSOR
+  void set_status_text_sensor(text_sensor::TextSensor *s) { this->status_text_ = s; }
+  void set_pad_text_sensor(uint8_t pad, text_sensor::TextSensor *s) { this->pad_text_[pad] = s; }
+  void set_hub_text_sensor(MkHub *hub, text_sensor::TextSensor *s) { hub->status_text = s; }
+#endif
 #ifdef USE_SWITCH
   void set_enable_switch(switch_::Switch *s) { this->enable_switch_ = s; }
   void set_pairing_switch(switch_::Switch *s) { this->pairing_switch_ = s; }
@@ -129,6 +140,7 @@ class MouldKingComponent : public Component {
   void update_pad_entities_(uint8_t pad, const PadState &s, bool alive);
   void debug_log_inputs_(uint8_t pad, const PadState &s, uint32_t now);
   void log_connect_telegrams_();
+  void update_text_sensors_(uint32_t now, bool connecting);
 
   uint8_t max_pads_{2};
   uint32_t rotation_interval_{25};
@@ -163,6 +175,11 @@ class MouldKingComponent : public Component {
 #endif
 #ifdef USE_SENSOR
   sensor::Sensor *pad_battery_[MAX_PADS]{};
+#endif
+#ifdef USE_TEXT_SENSOR
+  text_sensor::TextSensor *status_text_{nullptr};
+  text_sensor::TextSensor *pad_text_[MAX_PADS]{};
+  uint32_t last_text_ms_{0};
 #endif
 #ifdef USE_SWITCH
   switch_::Switch *enable_switch_{nullptr};
