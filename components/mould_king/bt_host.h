@@ -25,6 +25,7 @@ struct BtHostConfig {
   uint32_t failsafe_timeout_ms{500};
   uint32_t adv_interval_ms{20};    // BLE advertising interval (20..10240 ms)
   uint32_t connect_quiet_ms{2000};  // pause hub advertising while a pad connects (0 = off)
+  uint8_t adv_tx_power_level{7};    // esp_power_level_t for hub adverts (7 = +9 dBm, max)
   bool allow_new_pads{true};
 };
 

@@ -81,7 +81,9 @@ mould_king:
   failsafe_timeout: 500ms
   advertising_interval: 20ms  # hub telegram air rate; raise (e.g. 50ms) to free radio for pads
   connect_quiet_time: 2s      # pause hub telegrams while a pad connects (0s = off)
-  connect_duration: 10s       # only bind telegrams are sent in this window
+  connect_duration: 10s       # how long bind telegrams are sent
+  connect_style: interleaved  # interleaved (bind + motion) or exclusive (bind only)
+  tx_power: 9dBm              # hub advert power, -12dBm..9dBm (ESP32 max 9dBm)
   allow_new_pads: true        # initial state of the pairing switch
   debug_inputs: false         # log pad input changes (max 4/s per pad) while setting up
   emergency_stop_button: ps   # or 'none'
@@ -188,8 +190,9 @@ Mould King hubs ◄──BLE adverts (ADV_IND, 20 ms)── BTstack timer rotate
 
 - **Hub never binds:** try `address: ae18` on that hub. The official MK+tech app uses
   `ae 18` in newer captures, while older tools use `7b a7`.
-- **A newer MK4 module ignores MK4 telegrams:** set `type: mk6` for it. One report says
-  such modules respond to MK6 frames.
+- **MK4 v2 (newer 4-port modules, e.g. from set 13112):** they use the MK6 protocol.
+  Set `type: mk6` for them. If the hub reacts to binding but falls back to blinking,
+  try `address: ae18`, or `connect_style: exclusive`.
 - **Motors stutter with many hubs:** lower `rotation_interval` (minimum 20 ms) or use fewer
   telegrams. All MK4 hubs share one telegram, so they're free.
 - **Pad connects, then drops within a second:** check the log for

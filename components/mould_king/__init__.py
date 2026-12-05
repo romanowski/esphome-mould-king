@@ -61,6 +61,10 @@ CONF_FAILSAFE_TIMEOUT = "failsafe_timeout"
 CONF_ADVERTISING_INTERVAL = "advertising_interval"
 CONF_CONNECT_QUIET_TIME = "connect_quiet_time"
 CONF_DEBUG_INPUTS = "debug_inputs"
+CONF_TX_POWER = "tx_power"
+CONF_CONNECT_STYLE = "connect_style"
+# esp_power_level_t (ESP32): N12=0 ... P9=7
+TX_POWER_LEVELS = {"-12dBm": 0, "-9dBm": 1, "-6dBm": 2, "-3dBm": 3, "0dBm": 4, "3dBm": 5, "6dBm": 6, "9dBm": 7}
 CONF_CONNECT_DURATION = "connect_duration"
 CONF_ALLOW_NEW_PADS = "allow_new_pads"
 CONF_EMERGENCY_STOP_BUTTON = "emergency_stop_button"
@@ -257,11 +261,17 @@ CONFIG_SCHEMA = cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(max=TimePeriod(seconds=10)),
             ),
-            # Only connect/bind telegrams are aired during this window (hubs stop meanwhile).
             cv.Optional(CONF_CONNECT_DURATION, default="10s"): cv.positive_time_period_milliseconds,
+            # interleaved: bind telegrams mixed with the normal motion telegrams (hubs
+            # that expect motion right after binding); exclusive: bind telegrams only.
+            cv.Optional(CONF_CONNECT_STYLE, default="interleaved"): cv.one_of(
+                "interleaved", "exclusive", lower=True
+            ),
             cv.Optional(CONF_ALLOW_NEW_PADS, default=True): cv.boolean,
             # Log pad input changes (throttled) to help set up mappings.
             cv.Optional(CONF_DEBUG_INPUTS, default=False): cv.boolean,
+            # Transmit power of the hub adverts (ESP32 max is +9 dBm).
+            cv.Optional(CONF_TX_POWER, default="9dBm"): cv.one_of(*TX_POWER_LEVELS, space=""),
             cv.Optional(CONF_EMERGENCY_STOP_BUTTON, default="ps"): cv.Any(
                 cv.one_of("none", lower=True), cv.one_of(*BUTTONS, lower=True)
             ),
@@ -511,6 +521,8 @@ async def to_code(config):
     cg.add(var.set_connect_duration(config[CONF_CONNECT_DURATION].total_milliseconds))
     cg.add(var.set_allow_new_pads(config[CONF_ALLOW_NEW_PADS]))
     cg.add(var.set_debug_inputs(config[CONF_DEBUG_INPUTS]))
+    cg.add(var.set_tx_power_level(TX_POWER_LEVELS[config[CONF_TX_POWER]]))
+    cg.add(var.set_connect_exclusive(config[CONF_CONNECT_STYLE] == "exclusive"))
     estop = config[CONF_EMERGENCY_STOP_BUTTON]
     if estop != "none":
         cg.add(var.set_emergency_stop_button(BUTTONS[estop]))

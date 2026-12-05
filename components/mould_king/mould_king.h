@@ -94,6 +94,8 @@ class MouldKingComponent : public Component {
   void set_failsafe_timeout(uint32_t ms) { this->failsafe_timeout_ = ms; }
   void set_advertising_interval(uint32_t ms) { this->adv_interval_ = ms; }
   void set_connect_quiet_time(uint32_t ms) { this->connect_quiet_ = ms; }
+  void set_tx_power_level(uint8_t lvl) { this->tx_power_level_ = lvl; }
+  void set_connect_exclusive(bool v) { this->connect_exclusive_ = v; }
   void set_connect_duration(uint32_t ms) { this->connect_duration_ = ms; }
   void set_allow_new_pads(bool v) { this->allow_new_pads_ = v; }
   void set_debug_inputs(bool v) { this->debug_inputs_ = v; }
@@ -147,6 +149,8 @@ class MouldKingComponent : public Component {
   uint32_t failsafe_timeout_{500};
   uint32_t adv_interval_{20};
   uint32_t connect_quiet_{2000};
+  uint8_t tx_power_level_{7};
+  bool connect_exclusive_{false};
   uint32_t connect_duration_{10000};
   bool allow_new_pads_{true};
   bool debug_inputs_{false};

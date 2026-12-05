@@ -61,6 +61,7 @@ void MouldKingComponent::setup() {
   cfg.allow_new_pads = this->allow_new_pads_;
   cfg.adv_interval_ms = this->adv_interval_;
   cfg.connect_quiet_ms = this->connect_quiet_;
+  cfg.adv_tx_power_level = this->tx_power_level_;
   bt_host_start(cfg);
 
   // Bind hubs that were switched on together with the bridge.
@@ -294,8 +295,9 @@ size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool st
       n++;
   };
 
-  // While connecting, only connect/bind telegrams are aired (like the official app);
-  // motion telegrams resume afterwards. Hubs drop to neutral meanwhile.
+  // While connecting, connect/bind telegrams are aired together with the motion
+  // telegrams (connect_style: interleaved, default) or alone (exclusive).
+  const bool connect_only = connect && this->connect_exclusive_;
   // MK4: one telegram per address carries all three slots (12 channels).
   for (HubAddress addr : {HubAddress::A7BA7, HubAddress::AE18}) {
     float ch[MK4_TOTAL_CHANNELS] = {};
@@ -314,7 +316,8 @@ size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool st
     if (connect) {
       mk4_connect(*mk_addr, raw);
       push(raw, MK_CONNECT_LEN);
-      continue;
+      if (connect_only)
+        continue;
     }
     mk4_motion(*mk_addr, ch, raw);
     push(raw, MK_MOTION_LEN);
@@ -331,7 +334,8 @@ size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool st
         }
       }
     }
-    return n;
+    if (connect_only)
+      return n;
   }
   for (auto *h : this->hubs_) {
     if (h->get_type() != HubType::MK6)

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstring>
 
+#include <esp_bt.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -296,6 +297,9 @@ void plat_init(int argc, const char **argv) {
 
 void plat_on_init_complete() {
   ESP_LOGI(TAG, "Bluepad32 ready");
+  // Hub adverts at the configured TX power (ESP32 default is lower than max).
+  const esp_err_t err = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, (esp_power_level_t) g_cfg.adv_tx_power_level);
+  ESP_LOGI(TAG, "Hub advert TX power level %u (%s)", g_cfg.adv_tx_power_level, err == ESP_OK ? "ok" : esp_err_to_name(err));
   // Paired pads reconnect by paging us: always accept incoming connections.
   uni_bt_allow_incoming_connections(true);
   // Scanning for new (unpaired) pads follows the pairing switch.
