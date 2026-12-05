@@ -46,6 +46,7 @@ mould_king:
   connect_duration: 5s          # bind telegrams after boot / connect button / Share+Options
   emergency_stop_button: ps     # any pad: PS = stop everything
   connect_combo: [share, options]
+  debug_inputs: false           # true = log pad input changes (for setting up mappings)
   hubs:
     # index = slot chosen with the button on the hub (1/2/3 flashes = index 0/1/2)
     - { id: crane, type: mk6, index: 0 }

@@ -83,6 +83,7 @@ mould_king:
   connect_quiet_time: 2s      # pause hub telegrams while a pad connects (0s = off)
   connect_duration: 5s
   allow_new_pads: true        # initial state of the pairing switch
+  debug_inputs: false         # log pad input changes (max 4/s per pad) while setting up
   emergency_stop_button: ps   # or 'none'
   connect_combo: [share, options]
   hubs:

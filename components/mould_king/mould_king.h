@@ -90,6 +90,7 @@ class MouldKingComponent : public Component {
   void set_connect_quiet_time(uint32_t ms) { this->connect_quiet_ = ms; }
   void set_connect_duration(uint32_t ms) { this->connect_duration_ = ms; }
   void set_allow_new_pads(bool v) { this->allow_new_pads_ = v; }
+  void set_debug_inputs(bool v) { this->debug_inputs_ = v; }
   void set_emergency_stop_button(PadButton b) { this->estop_button_ = b; }
   void add_connect_combo_button(PadButton b) { this->connect_combo_.push_back(b); }
   void add_hub(MkHub *hub);
@@ -126,6 +127,7 @@ class MouldKingComponent : public Component {
  protected:
   size_t build_frames_(AdvFrame *frames, bool connect, bool stop);
   void update_pad_entities_(uint8_t pad, const PadState &s, bool alive);
+  void debug_log_inputs_(uint8_t pad, const PadState &s, uint32_t now);
 
   uint8_t max_pads_{2};
   uint32_t rotation_interval_{25};
@@ -134,6 +136,10 @@ class MouldKingComponent : public Component {
   uint32_t connect_quiet_{2000};
   uint32_t connect_duration_{5000};
   bool allow_new_pads_{true};
+  bool debug_inputs_{false};
+  // debug_inputs: last logged (quantized) input signature and time per pad
+  uint32_t dbg_last_sig_[MAX_PADS]{};
+  uint32_t dbg_last_ms_[MAX_PADS]{};
   bool enabled_{true};
   PadButton estop_button_{PadButton::NONE};
   std::vector<PadButton> connect_combo_;

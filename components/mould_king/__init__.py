@@ -60,6 +60,7 @@ CONF_ROTATION_INTERVAL = "rotation_interval"
 CONF_FAILSAFE_TIMEOUT = "failsafe_timeout"
 CONF_ADVERTISING_INTERVAL = "advertising_interval"
 CONF_CONNECT_QUIET_TIME = "connect_quiet_time"
+CONF_DEBUG_INPUTS = "debug_inputs"
 CONF_CONNECT_DURATION = "connect_duration"
 CONF_ALLOW_NEW_PADS = "allow_new_pads"
 CONF_EMERGENCY_STOP_BUTTON = "emergency_stop_button"
@@ -258,6 +259,8 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_CONNECT_DURATION, default="5s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_ALLOW_NEW_PADS, default=True): cv.boolean,
+            # Log pad input changes (throttled) to help set up mappings.
+            cv.Optional(CONF_DEBUG_INPUTS, default=False): cv.boolean,
             cv.Optional(CONF_EMERGENCY_STOP_BUTTON, default="ps"): cv.Any(
                 cv.one_of("none", lower=True), cv.one_of(*BUTTONS, lower=True)
             ),
@@ -506,6 +509,7 @@ async def to_code(config):
     cg.add(var.set_connect_quiet_time(config[CONF_CONNECT_QUIET_TIME].total_milliseconds))
     cg.add(var.set_connect_duration(config[CONF_CONNECT_DURATION].total_milliseconds))
     cg.add(var.set_allow_new_pads(config[CONF_ALLOW_NEW_PADS]))
+    cg.add(var.set_debug_inputs(config[CONF_DEBUG_INPUTS]))
     estop = config[CONF_EMERGENCY_STOP_BUTTON]
     if estop != "none":
         cg.add(var.set_emergency_stop_button(BUTTONS[estop]))

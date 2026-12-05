@@ -88,6 +88,8 @@ void MouldKingComponent::dump_config() {
                   h->get_address() == HubAddress::AE18 ? "ae18" : "7ba7");
   }
   ESP_LOGCONFIG(TAG, "  Mappings: %u", (unsigned) this->mapper_.rules().size());
+  if (this->debug_inputs_)
+    ESP_LOGCONFIG(TAG, "  Debug inputs: ON (pad input changes are logged)");
 }
 
 void MouldKingComponent::update_pad_entities_(uint8_t pad, const PadState &s, bool alive) {
@@ -109,6 +111,39 @@ void MouldKingComponent::update_pad_entities_(uint8_t pad, const PadState &s, bo
 #endif
 }
 
+void MouldKingComponent::debug_log_inputs_(uint8_t pad, const PadState &s, uint32_t now) {
+  static constexpr uint32_t MIN_INTERVAL_MS = 250;
+  static const char *const BUTTON_NAMES[] = {"cross",   "circle", "square",   "triangle", "l1",        "r1",
+                                             "l2",      "r2",     "l3",       "r3",       "share",     "options",
+                                             "ps",      "touchpad", "dpad_up", "dpad_down", "dpad_left", "dpad_right"};
+  if ((now - this->dbg_last_ms_[pad]) < MIN_INTERVAL_MS)
+    return;
+  // Quantize to 0.05 steps so stick noise doesn't spam the log.
+  auto q = [](float v) { return (int) std::lround(v * 20.0f); };
+  const int lx = q(read_axis(s, PadInput::LEFT_X)), ly = q(read_axis(s, PadInput::LEFT_Y));
+  const int rx = q(read_axis(s, PadInput::RIGHT_X)), ry = q(read_axis(s, PadInput::RIGHT_Y));
+  const int l2 = q(read_axis(s, PadInput::L2)), r2 = q(read_axis(s, PadInput::R2));
+  uint32_t sig = s.buttons;
+  for (int v : {lx, ly, rx, ry, l2, r2})
+    sig = sig * 31u + (uint32_t) (v + 64);
+  if (sig == this->dbg_last_sig_[pad] && this->dbg_last_ms_[pad] != 0)
+    return;
+  this->dbg_last_sig_[pad] = sig;
+  this->dbg_last_ms_[pad] = now;
+
+  std::string buttons;
+  for (uint8_t b = 0; b < sizeof(BUTTON_NAMES) / sizeof(BUTTON_NAMES[0]); b++) {
+    if (s.buttons & (1u << b)) {
+      if (!buttons.empty())
+        buttons += ' ';
+      buttons += BUTTON_NAMES[b];
+    }
+  }
+  ESP_LOGI(TAG, "Pad %u: left_x %+.2f left_y %+.2f | right_x %+.2f right_y %+.2f | l2 %.2f r2 %.2f | buttons: %s",
+           pad + 1, lx / 20.0f, ly / 20.0f, rx / 20.0f, ry / 20.0f, l2 / 20.0f, r2 / 20.0f,
+           buttons.empty() ? "-" : buttons.c_str());
+}
+
 void MouldKingComponent::loop() {
   const uint32_t now = millis();
 
@@ -122,6 +157,8 @@ void MouldKingComponent::loop() {
     if (this->prev_alive_[p] && !this->alive_[p])
       ESP_LOGW(TAG, "Pad %u lost -> its outputs stop", p + 1);
     this->update_pad_entities_(p, s, this->alive_[p]);
+    if (this->debug_inputs_ && this->alive_[p])
+      this->debug_log_inputs_(p, s, now);
     this->prev_alive_[p] = this->alive_[p];
 
     // Emergency stop (rising edge).
