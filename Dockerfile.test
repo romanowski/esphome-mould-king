@@ -1,0 +1,17 @@
+# Host-side unit tests: compares the C++ MouldKing cipher port against the
+# reference Python implementation (J0EK3R/mkconnect-python, MIT).
+FROM python:3.12-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# Pinned reference implementation.
+ARG MKCONNECT_REF=3301ab595c4b04a1b7a8b7f9e6903b2cbbb71aab
+RUN git init -q /opt/mkconnect-python \
+ && cd /opt/mkconnect-python \
+ && git remote add origin https://github.com/J0EK3R/mkconnect-python.git \
+ && git fetch -q --depth 1 origin "$MKCONNECT_REF" \
+ && git checkout -q FETCH_HEAD
+
+ENV MKCONNECT_PATH=/opt/mkconnect-python

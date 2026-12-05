@@ -1,0 +1,5 @@
+.esphome/
+secrets.yaml
+tests/build/
+__pycache__/
+esp_config.yaml

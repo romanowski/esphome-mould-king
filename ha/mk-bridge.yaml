@@ -1,0 +1,113 @@
+# Mould King bridge for the Home Assistant ESPHome add-on (ESPHome >= 2026.11).
+# In the ESPHome dashboard: + New device -> skip -> paste this file, or copy it to
+# /config/esphome/mk-bridge.yaml. Uses the same secrets as your other devices
+# (wifi_ssid, wifi_password, esp_api_key, ota_secret).
+# The first build downloads ESP-IDF and compiles BTstack: expect 15-30 min on a Pi.
+esphome:
+  name: mk-bridge
+  friendly_name: Mould King bridge
+
+esp32:
+  board: esp32dev          # original ESP32: PS4 pads need Bluetooth Classic
+  framework:
+    type: esp-idf          # required: Bluepad32/BTstack replace the Arduino BT stack
+
+# Component code is pulled from GitHub; everything else is configured below.
+external_components:
+  - source: github://romanowski/esphome-mould-king@main
+    components: [mould_king]
+    refresh: 1d
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "MK Bridge Fallback"
+
+api:
+  encryption:
+    key: !secret esp_api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_secret
+
+# ---------------------------------------------------------------------------
+# Mould King bridge
+# ---------------------------------------------------------------------------
+mould_king:
+  id: mk
+  max_pads: 2
+  rotation_interval: 25ms       # time each hub telegram stays on air before the next one
+  failsafe_timeout: 500ms       # pad silent this long -> its outputs stop
+  connect_duration: 5s          # bind telegrams after boot / connect button / Share+Options
+  emergency_stop_button: ps     # any pad: PS = stop everything
+  connect_combo: [share, options]
+  hubs:
+    # index = slot chosen with the button on the hub (1/2/3 flashes = index 0/1/2)
+    - { id: crane, type: mk6, index: 0 }
+    - { id: truck, type: mk4, index: 0 }
+  mappings:
+    # Pad 1 -> crane (MK6, outputs A-F)
+    - { pad: 1, hub: crane, output: A, input: left_y }
+    - { pad: 1, hub: crane, output: B, input: left_x }
+    - { pad: 1, hub: crane, output: C, input: right_y }
+    - { pad: 1, hub: crane, output: D, input: right_x }
+    - { pad: 1, hub: crane, output: E, input: r2_l2 }
+    - { pad: 1, hub: crane, output: F, buttons: { forward: triangle, reverse: cross }, speed: 70% }
+    # Pad 2 -> truck (MK4, outputs A-D)
+    - { pad: 2, hub: truck, output: A, input: left_y, expo: 30% }
+    - { pad: 2, hub: truck, output: B, input: right_x, scale: 60% }
+    - { pad: 2, hub: truck, output: C, buttons: { forward: dpad_right, reverse: dpad_left }, mode: latch }
+    - { pad: 2, hub: truck, output: D, buttons: { forward: r1, reverse: l1 }, mode: step, step: 25% }
+
+switch:
+  - { platform: mould_king, type: enable, name: "Outputs enabled" }
+  - { platform: mould_king, type: pairing, name: "Allow new pads" }
+
+button:
+  - platform: restart
+    name: "Restart"
+    id: button_restart
+  - { platform: mould_king, type: connect, name: "Connect hubs" }
+  - { platform: mould_king, type: stop, name: "Emergency stop" }
+  - { platform: mould_king, type: forget_pads, name: "Forget pads" }
+
+number:
+  - { platform: mould_king, hub: crane, output: A, name: "Crane A" }
+  - { platform: mould_king, hub: truck, output: A, name: "Truck A" }
+
+binary_sensor:
+  - platform: status
+    name: "Status"
+    id: sensor_status
+  - { platform: mould_king, pad: 1, name: "Pad 1 connected" }
+  - { platform: mould_king, pad: 2, name: "Pad 2 connected" }
+
+sensor:
+  - platform: wifi_signal
+    name: "RSSI"
+    id: sensor_rssi
+    update_interval: 90s
+    entity_category: "diagnostic"
+  - platform: uptime
+    name: "Uptime"
+    id: sensor_uptime
+    update_interval: 300s
+    entity_category: "diagnostic"
+  - { platform: mould_king, pad: 1, name: "Pad 1 battery" }
+  - { platform: mould_king, pad: 2, name: "Pad 2 battery" }
+
+light:
+  - platform: status_led
+    name: "LED"
+    id: led_status
+    pin:
+      number: GPIO05
+      inverted: true
+    internal: true
+
+captive_portal:

@@ -1,0 +1,35 @@
+# Everything runs in containers; nothing is installed on the host.
+#   make compile | make ota IP=... | make logs IP=... | make test | make dashboard
+x-esphome: &esphome
+  image: ghcr.io/esphome/esphome:2026.11.2
+  working_dir: /config
+  volumes:
+    - ./:/config
+    - esphome-cache:/cache          # PlatformIO / ESP-IDF toolchains + git clones
+  environment:
+    - ESPHOME_DASHBOARD_USE_PING=true
+
+services:
+  esphome:
+    <<: *esphome
+    profiles: ["cli"]
+
+  dashboard:
+    <<: *esphome
+    command: ["dashboard", "/config"]
+    ports:
+      - "6052:6052"
+    restart: unless-stopped
+    profiles: ["dashboard"]
+
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    working_dir: /work
+    volumes:
+      - ./:/work
+    profiles: ["cli"]
+
+volumes:
+  esphome-cache:
