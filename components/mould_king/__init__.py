@@ -257,7 +257,8 @@ CONFIG_SCHEMA = cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(max=TimePeriod(seconds=10)),
             ),
-            cv.Optional(CONF_CONNECT_DURATION, default="5s"): cv.positive_time_period_milliseconds,
+            # Only connect/bind telegrams are aired during this window (hubs stop meanwhile).
+            cv.Optional(CONF_CONNECT_DURATION, default="10s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_ALLOW_NEW_PADS, default=True): cv.boolean,
             # Log pad input changes (throttled) to help set up mappings.
             cv.Optional(CONF_DEBUG_INPUTS, default=False): cv.boolean,

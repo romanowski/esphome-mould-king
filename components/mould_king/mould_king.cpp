@@ -64,6 +64,8 @@ void MouldKingComponent::setup() {
   bt_host_start(cfg);
 
   // Bind hubs that were switched on together with the bridge.
+  ESP_LOGI(TAG, "Broadcasting connect telegrams for %ums after boot", (unsigned) this->connect_duration_);
+  this->log_connect_telegrams_();
   this->connect_until_ = millis() + this->connect_duration_;
   this->started_ = true;
 
@@ -213,6 +215,8 @@ size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool st
       n++;
   };
 
+  // While connecting, only connect/bind telegrams are aired (like the official app);
+  // motion telegrams resume afterwards. Hubs drop to neutral meanwhile.
   // MK4: one telegram per address carries all three slots (12 channels).
   for (HubAddress addr : {HubAddress::A7BA7, HubAddress::AE18}) {
     float ch[MK4_TOTAL_CHANNELS] = {};
@@ -231,6 +235,7 @@ size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool st
     if (connect) {
       mk4_connect(*mk_addr, raw);
       push(raw, MK_CONNECT_LEN);
+      continue;
     }
     mk4_motion(*mk_addr, ch, raw);
     push(raw, MK_MOTION_LEN);
@@ -247,6 +252,7 @@ size_t MouldKingComponent::build_frames_(AdvFrame *frames, bool connect, bool st
         }
       }
     }
+    return n;
   }
   for (auto *h : this->hubs_) {
     if (h->get_type() != HubType::MK6)
@@ -294,8 +300,30 @@ void MouldKingComponent::emergency_stop() {
 }
 
 void MouldKingComponent::connect_hubs() {
-  ESP_LOGI(TAG, "Broadcasting connect telegrams for %ums", (unsigned) this->connect_duration_);
+  ESP_LOGI(TAG, "Broadcasting connect telegrams for %ums (put the hub in pairing mode: blinking)",
+           (unsigned) this->connect_duration_);
+  this->log_connect_telegrams_();
   this->connect_until_ = millis() + this->connect_duration_;
+}
+
+void MouldKingComponent::log_connect_telegrams_() {
+  bool done[2][2] = {};  // [type][address]
+  uint8_t raw[MK_CONNECT_LEN];
+  for (auto *h : this->hubs_) {
+    const int t = h->get_type() == HubType::MK6 ? 1 : 0;
+    const int a = h->get_address() == HubAddress::AE18 ? 1 : 0;
+    if (done[t][a])
+      continue;
+    done[t][a] = true;
+    if (t == 1)
+      mk6_connect(h->get_mk_address(), raw);
+    else
+      mk4_connect(h->get_mk_address(), raw);
+    char hex[MK_CONNECT_LEN * 2 + 1];
+    for (size_t i = 0; i < MK_CONNECT_LEN; i++)
+      snprintf(hex + 2 * i, 3, "%02x", raw[i]);
+    ESP_LOGI(TAG, "  %s connect (address %s): %s", t == 1 ? "MK6" : "MK4", a == 1 ? "ae18" : "7ba7", hex);
+  }
 }
 
 void MouldKingComponent::forget_pads() { bt_host_forget_pads(); }

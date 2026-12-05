@@ -37,7 +37,7 @@ mould_king:
   max_pads: 2
   rotation_interval: 25ms       # time each hub telegram stays on air before the next one
   failsafe_timeout: 500ms       # pad silent this long -> its outputs stop
-  connect_duration: 5s          # bind telegrams after boot / connect button / Share+Options
+  connect_duration: 10s         # bind telegrams after boot / connect button / Share+Options
   emergency_stop_button: ps     # any pad: PS = stop everything
   connect_combo: [share, options]
   debug_inputs: false           # true = log pad input changes (for setting up mappings)

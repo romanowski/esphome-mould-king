@@ -128,13 +128,14 @@ class MouldKingComponent : public Component {
   size_t build_frames_(AdvFrame *frames, bool connect, bool stop);
   void update_pad_entities_(uint8_t pad, const PadState &s, bool alive);
   void debug_log_inputs_(uint8_t pad, const PadState &s, uint32_t now);
+  void log_connect_telegrams_();
 
   uint8_t max_pads_{2};
   uint32_t rotation_interval_{25};
   uint32_t failsafe_timeout_{500};
   uint32_t adv_interval_{20};
   uint32_t connect_quiet_{2000};
-  uint32_t connect_duration_{5000};
+  uint32_t connect_duration_{10000};
   bool allow_new_pads_{true};
   bool debug_inputs_{false};
   // debug_inputs: last logged (quantized) input signature and time per pad

@@ -81,7 +81,7 @@ mould_king:
   failsafe_timeout: 500ms
   advertising_interval: 20ms  # hub telegram air rate; raise (e.g. 50ms) to free radio for pads
   connect_quiet_time: 2s      # pause hub telegrams while a pad connects (0s = off)
-  connect_duration: 5s
+  connect_duration: 10s       # only bind telegrams are sent in this window
   allow_new_pads: true        # initial state of the pairing switch
   debug_inputs: false         # log pad input changes (max 4/s per pad) while setting up
   emergency_stop_button: ps   # or 'none'
